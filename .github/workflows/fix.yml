@@ -43,11 +43,16 @@ jobs:
           async function load(quiet){
            const id=++req,day=date(off).toDateString();
            if(!quiet){data={};$("list").replaceChildren();$("msg").textContent="በመጫን ላይ..."}
-           const range=ymd(date(off-1))+"-"+ymd(date(off+1));
-           const res=await Promise.allSettled(L.map(async([k])=>{
-            const r=await fetch("https://app.local/api/"+k+"?limit=100&dates="+range);
-            if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,150));
-            return (await r.json()).events.filter(e=>new Date(e.date).toDateString()===day)}));
+           const get=async q=>{const r=await fetch(q);if(!r.ok)throw new Error(r.status+" "+(await r.text()).slice(0,150));return (await r.json()).events||[]};
+            const res=await Promise.allSettled(L.map(async([k])=>{
+             const base="https://app.local/api/"+k;
+             const days=await Promise.allSettled([-1,0,1].map(n=>get(base+"?dates="+ymd(date(off+n)))));
+             let ev=days.flatMap(d=>d.status==="fulfilled"?d.value:[]);
+             let bad=days.find(d=>d.status==="rejected");
+             if(bad){try{ev=ev.concat(await get(base+"?t="+Date.now()))}catch(e){}}
+             ev=[...new Map(ev.map(e=>[e.id,e])).values()].filter(e=>new Date(e.date).toDateString()===day);
+             if(bad&&!ev.length)throw bad.reason;
+             return ev}));
            if(id!==req)return;
            failed="";res.forEach((r,i)=>{if(r.status==="fulfilled")data[L[i][0]]=r.value;else failed=String(r.reason)});
            draw();
@@ -145,8 +150,8 @@ jobs:
           }
           E
           gradle assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk kuas-new.apk
+          cp app/build/outputs/apk/debug/app-debug.apk kuas-v3.apk
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "fix-${{ github.run_id }}" kuas-new.apk --title "NEW" --notes ""
+        run: gh release create "fix-${{ github.run_id }}" kuas-v3.apk --title "NEW ${{ github.run_number }}" --notes ""

@@ -1,0 +1,129 @@
+name: APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - name: Build
+        run: |
+          mkdir -p app/src/main/assets app/src/main/java/com/kalat/kuas
+          cat > app/src/main/assets/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="am"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>የዕለቱ ኳስ</title>
+          <style>
+          body{margin:0;background:#0f1612;color:#eef2ee;font-family:sans-serif}
+          header{position:sticky;top:0;background:#17251d;padding:10px;text-align:center}
+          h1{font-size:1.3rem;margin:4px}
+          .row{display:flex;gap:6px;justify-content:center;align-items:center;margin-top:8px;flex-wrap:wrap}
+          button{font:inherit;color:inherit;background:#243a2d;border:0;border-radius:16px;padding:8px 12px}
+          button.on{background:#2e9e62}
+          h2{font-size:1rem;color:#8fd3ad;margin:16px 12px 6px}
+          .m{display:grid;grid-template-columns:1fr 84px 1fr;gap:6px;align-items:center;background:#18221c;margin:6px 10px;border-radius:12px;padding:12px}
+          .h{text-align:right}.c{text-align:center}.s{font-size:1.2rem;font-weight:700}.i{font-size:.75rem;color:#9bab9f}.live .i{color:#ff6b5e;font-weight:700}
+          #msg{text-align:center;padding:24px}
+          </style></head><body>
+          <header><h1>የዕለቱ ኳስ</h1>
+          <div class="row"><button id="prev">‹ ትናንት</button><button id="day"></button><button id="next">ነገ ›</button></div>
+          <div class="row" id="tabs"></div></header>
+          <div id="msg"></div><div id="list"></div>
+          <script>
+          const L=[["eng.1","ፕሪሚየር ሊግ"],["esp.1","ላ ሊጋ"],["ita.1","ሴሪ አ"],["ger.1","ቡንደስሊጋ"]];
+          const $=i=>document.getElementById(i);
+          let off=0,sel="all",data={},failed=0,req=0;
+          const date=n=>{const d=new Date();d.setDate(d.getDate()+n);return d};
+          const ymd=d=>d.getFullYear()+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0");
+          function el(tag,cls,text){const e=document.createElement(tag);e.className=cls;if(text!=null)e.textContent=text;return e}
+          async function load(quiet){
+           const id=++req,day=date(off).toDateString();
+           if(!quiet){data={};$("list").replaceChildren();$("msg").textContent="በመጫን ላይ..."}
+           const range=ymd(date(off-1))+"-"+ymd(date(off+1));
+           const res=await Promise.allSettled(L.map(async([k])=>{
+            const r=await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/"+k+"/scoreboard?limit=100&dates="+range);
+            if(!r.ok)throw 0;
+            return (await r.json()).events.filter(e=>new Date(e.date).toDateString()===day)}));
+           if(id!==req)return;
+           failed=0;res.forEach((r,i)=>{if(r.status==="fulfilled")data[L[i][0]]=r.value;else failed++});
+           draw();
+          }
+          function match(e){
+           const c=e.competitions[0].competitors,h=c.find(x=>x.homeAway==="home"),a=c.find(x=>x.homeAway==="away");
+           const t=e.status.type,m=el("div","m"+(t.state==="in"?" live":"")),mid=el("div","c");
+           const time=new Date(e.date).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+           const played=t.state==="in"||t.completed;
+           mid.append(el("div","s",played?h.score+" - "+a.score:time),
+            el("div","i",t.state==="in"?"● ቀጥታ "+(e.status.displayClock||""):t.completed?"ተጠናቋል":t.state==="pre"?"የሚደረግ":t.shortDetail));
+           m.append(el("div","h",h.team.shortDisplayName),mid,el("div","",a.team.shortDisplayName));
+           return m;
+          }
+          function draw(){
+           $("day").textContent=off===0?"ዛሬ":date(off).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+           $("tabs").replaceChildren(...[["all","ሁሉም"],...L].map(([k,n])=>{const b=el("button",k===sel?"on":"",n);b.onclick=()=>{sel=k;draw()};return b}));
+           const out=[];
+           for(const [k,n] of L){if(sel!=="all"&&sel!==k)continue;const ev=data[k]||[];if(ev.length)out.push(el("h2","",n),...ev.map(match))}
+           $("list").replaceChildren(...out);
+           $("msg").textContent=failed?"መረጃ ማምጣት አልተቻለም፤ internet-ዎን ይመልከቱ":out.length?"":"በዚህ ቀን ጨዋታ የለም";
+          }
+          $("prev").onclick=()=>{off--;draw();load()};
+          $("next").onclick=()=>{off++;draw();load()};
+          $("day").onclick=()=>{off=0;draw();load()};
+          setInterval(()=>{if(!document.hidden)load(true)},60000);
+          draw();load();
+          </script></body></html>
+          HTML
+          mkdir -p app/src/main/res/drawable-nodpi
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAAYFBMVEX////9/v77/fz5/Pv2+/jv9/Pr9fDj8urc7uTZ7uPY7eLW7ODO6NrG5dXA4tCw2sOi1Lmb0LSTza6JyKZ9w510v5drupBetIZUr35MrHhEqHM8pGw0oWcwn2QunmIXJR0M+jSmAAAEcElEQVR42u3d6ZKiMBAA4FbkGOVQkRua93/Lrd0ZtwwKJJBAJ5P+OVZR/Y3mJAf0mgdYgAVYgAVYgAVYgAVYgAVYADkADkMbAE4HbQDyBU0AigUxAC4JMgBcHhQAuC72BuD62BOAcmIvAMqLPQAoN7YGoPzYFIBIRQBk0l9IAEr5LxEApfSXEIBY/sICoJa/qACopS9KAIL5CwmAYv4iAiCZv4AAaObPLwCi+XMLgGr+vAIgmz+nAOjmzycAwvlzCYBy/jwCIJ0/h+AXABBJC4B4/rMCoJ7/nMB0ACJ1AdDPf1pgNgCRvgB0yH9KYDIAUQeBwQBELQTmAhD1EBgLQNREYCpA5MFF5MJ3HP17u7VgPaA8wkuEHQmAyGOvwMR9469gPeDGAtxON0DJAqAgABB7bMQCHtv+hiQAHrsWAgmAnAXc9gcIPjXb7htAJYCUBaTaAQYNQaYdIP5UjRb3OPCco+uFSVp22wJEHxqwgAaxvvls45YUygTrAe2RTRab6wneIszJAsphpj58jKgiChjUonCAkTg9tgGIPvIG3JF08gXrATE/AKJWcwDEHT1AJgKAhB4A89D9WHCjsqvTYPjXBz3ASJ/iu8S2d7aZAKciC6ic10SDZ3kt3EExUAxY/uhkZGRZeVLHnMoAFVMQoteJIwfGPqIEYEtAPtHWVSQBLfNT95nPmpPEQacqANscXKeKR0ASEI3/gobj/kNDENAcp1JsYIpHAsD+gs7Djz15ExeKAMl0j+cir0OkCOBNd3gieY2xGkA109iyfe6QHoCdHz2004ALPQDbDPszleyZHiCe6e2E1AHBTC1zoQ6Y6+xQB7RzE9QbAhYJmrlx75c0gJohZT0HCIgD2sPMoJE6gK1Gvff5N586oEm8n/70wY0/DBnJA8T6ehYg9xUTT7iyAP1OgJMF7AxwtgSoEBwlAfq9AAedAV2VDVYj+PnfWPICXy0gC13HD8Lknj/ntbrycQ1PY6+bvFQRYKHgZdXK4XLLm2wi94ULQ3qVgOYEwnGmBCjE8/8w/yIHsEiQT+fqhNc0vQ1KM9QEll3+H5Udx3J3w+vjWeWEa17WqAUM5nd/Kpr4llUT7/VVfQP9+tm5f//6emaK7tgRWPz9+SXZpxdN7wODQNnq9QWCO081X69YOaF4A0T9oRmo51aGpOoAvYQifJ5dHZXT2QTUOFwdhWR5Lap4H9njPf+gm10dVdHZCPcOcAreRbKKAP26MuzkHG1FSmgzaMb2JL5Kng7TXSlAUFC+/Dy80e1YTEvslLQ2RFdp7J8ObpBk473k9uY/x8ensFC8o1v7PfX2WIb9Adqf7GEPh9kfoP35Qvqf8GQPCdsfoP05c/qf9Kf/WYv6n3ap/3mj+p/4qv+Zu/qfeqz/udP6n/yt/9nr+p9+b8D9A/rfAKH/HRwG3IKi/z00BtwEpP9dTAbchmXAfWQG3AhnwJ18BtyKaMC9lCbcDGrC3axG3I5rxP3Evb3i2gIswAIswAIswAIswAJ+C+APLEcx0AsCz9MAAAAASUVORK5CYII=' | base64 -d > app/src/main/res/drawable-nodpi/icon.png
+          cat > settings.gradle <<'E'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          E
+          cat > app/build.gradle <<'E'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.kalat.kuas'
+            compileSdk 34
+            defaultConfig { applicationId 'com.kalat.kuas'; minSdk 24; targetSdk 34; versionCode ${{ github.run_number }}; versionName '1.0' }
+          }
+          E
+          cat > app/src/main/AndroidManifest.xml <<'E'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="የዕለቱ ኳስ" android:icon="@drawable/icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          E
+          cat > app/src/main/java/com/kalat/kuas/MainActivity.java <<'E'
+          package com.kalat.kuas;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          public class MainActivity extends Activity {
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              WebView w = new WebView(this);
+              w.getSettings().setJavaScriptEnabled(true);
+              w.getSettings().setDomStorageEnabled(true);
+              w.loadUrl("file:///android_asset/index.html");
+              setContentView(w);
+            }
+          }
+          E
+          gradle assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk kuas.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" kuas.apk --title "APK ${{ github.run_number }}" --notes ""
